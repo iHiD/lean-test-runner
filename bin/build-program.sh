@@ -18,6 +18,10 @@ if [[ -z "$1" ]]; then
     exit 1
 fi
 
+if [ -n "${INTEROP_CALLS:-}" ]; then
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' > "${INTEROP_CALLS}"
+fi
+
 # Find the toolchain from lean-toolchain directly, as bin/fast-run.sh does.
 runner_dir=$(dirname "$(dirname "$(realpath "$0")")")
 
