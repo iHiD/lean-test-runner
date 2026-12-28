@@ -19,7 +19,7 @@ if [[ -z "$1" ]]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.structured_errors\n' > "${INTEROP_CALLS}"
 fi
 
 # Find the toolchain from lean-toolchain directly, as bin/fast-run.sh does.
@@ -34,7 +34,22 @@ mkdir -p build
 export LEAN_PATH=build
 
 # Lean runs an `#eval` while it compiles, and that code must not reach the caller.
+calls="${INTEROP_CALLS:-}"
 unset INTEROP_CALLS INTEROP_REPLIES
+
+# Checks one file with `lean --json`. It prints Lean's messages as Lean prints them without
+# --json, and sends each error on the calls pipe as @error_raised.
+# $1: the file, such as ./Main.lean, then lean's other arguments
+check_file () {
+    local exit_code
+    "${toolchain}/bin/lean" --json "$@" > build/messages.json
+    exit_code=$?
+    jq -R -s -j --arg mode text -f "${runner_dir}/program/messages.jq" build/messages.json >&2
+    if (( exit_code != 0 )) && [[ -n "${calls}" ]]; then
+        jq -R -s -j --arg mode events -f "${runner_dir}/program/messages.jq" build/messages.json >> "${calls}"
+    fi
+    return "${exit_code}"
+}
 
 # These are the flags lake passes to clang for each module.
 cflags=(
@@ -62,9 +77,9 @@ build_module () {
         fi
     done < <(sed -nE 's/^[[:space:]]*(public[[:space:]]+)?(meta[[:space:]]+)?import[[:space:]]+(all[[:space:]]+)?([^[:space:]]+).*/\4/p' "${file}.lean")
     mkdir -p "build/$(dirname "${file}")"
-    # Lean prints its errors and warnings to the output. A file is named with "./" so that
+    # Lean's errors and warnings go to the error output. A file is named with "./" so that
     # `include_str` in it can find the folder.
-    "${toolchain}/bin/lean" "./${file}.lean" -o "build/${file}.olean" -c "build/${file}.c" >&2 || return
+    check_file "./${file}.lean" -o "build/${file}.olean" -c "build/${file}.c" || return
     "${toolchain}/bin/clang" -c -o "build/${file}.o" "build/${file}.c" "${cflags[@]}" >&2 &
     pids+=($!)
     objects+=("build/${file}.o")
@@ -78,6 +93,11 @@ done
 (( exit_code == 0 )) || exit "${exit_code}"
 
 # Link against libleanshared.so, as bin/fast-run.sh does.
+# program/worlds_errors.c defines the runtime's functions for uncaught exceptions and panics,
+# so it can send them as @error_raised.
+"${toolchain}/bin/clang" -c -o build/worlds_errors.o "${runner_dir}/program/worlds_errors.c" "${cflags[@]}" >&2 || exit 1
+objects+=(build/worlds_errors.o)
+
 exec "${toolchain}/bin/clang" -o program "${objects[@]}" \
     -L "${toolchain}/lib/lean" --sysroot "${toolchain}" -L "${toolchain}/lib" -L "${toolchain}/lib/glibc" \
     -lc -lc_nonshared -Wl,--as-needed -l:ld.so -Wl,--no-as-needed -lpthread_nonshared \

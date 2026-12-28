@@ -22,6 +22,23 @@ build_program() {
     build_exit_code=$?
 }
 
+# Builds the program with a reader on the calls pipe, and records what the build sends there.
+# This script holds the pipe open, as the caller does, so the reader reads until the build ends.
+# $1: program folder
+build_program_with_pipe() {
+    program_dir="${work_dir}/with-pipe-$(basename "$1")"
+    cp -R "$1" "${program_dir}"
+    rm -f "${work_dir}/calls"
+    mkfifo "${work_dir}/calls"
+    (exec 3< "${work_dir}/calls"; cat <&3 > "${work_dir}/received") &
+    reader=$!
+    exec 5> "${work_dir}/calls"
+    INTEROP_CALLS="${work_dir}/calls" bin/build-program.sh "${program_dir}" > "${work_dir}/build_output" 2>&1
+    build_exit_code=$?
+    exec 5>&-
+    wait "${reader}"
+}
+
 # Runs the built program, records each line it sends, and answers each one with the given reply.
 # $1: reply to each call
 run_program() {
@@ -73,12 +90,12 @@ check "maze: output" "$(cat "${work_dir}/output")" "Finished"
 
 echo "maze: a failed call stops the program"
 run_program 'error\tYou walked into a wall'
-check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 4,"
+check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors,program_started 0,move 4,"
 check "maze, failed call: exit code" "${program_exit_code}" 1
 
 echo "maze: a done reply ends the program"
 run_program 'done'
-check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 4,"
+check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.structured_errors,program_started 0,move 4,"
 check "maze, done: exit code" "${program_exit_code}" 0
 
 echo "does-not-compile: the compiler's error and exit code come back"
@@ -89,6 +106,34 @@ grep -q "Main.lean:2:[0-9]*: error" "${work_dir}/build_output" || {
     cat "${work_dir}/build_output"
     exit_code=1
 }
+
+echo "does-not-compile: the build sends the error as data"
+build_program_with_pipe program-tests/does-not-compile
+check "does-not-compile, as data: build exit code" "${build_exit_code}" 1
+check "does-not-compile, as data: error" "$(sed -n 2p "${work_dir}/received" | cut -f 1-5,7,8,9)" \
+    "$(printf '@error_raised\tcompile\t2\tlean.unknownIdentifier\tUnknown identifier `missing`\tMain.lean\tstart_column\t14')"
+
+echo "syntax-error: the build sends only the first syntax error"
+build_program_with_pipe program-tests/syntax-error
+check "syntax-error: build exit code" "${build_exit_code}" 1
+check "syntax-error: errors" "$(grep -c '^@error_raised' "${work_dir}/received")" 1
+check "syntax-error: error" "$(grep '^@error_raised' "${work_dir}/received" | cut -f 1-5)" \
+    "$(printf "@error_raised\tsyntax\t5\t\tunexpected token ')'; expected term")"
+
+echo "crashes: a panic in Main.lean is sent with its line, and stops the program"
+build_program program-tests/crashes
+check "crashes: build exit code" "${build_exit_code}" 0
+run_program 'ok'
+check "crashes: error" "$(grep '^@error_raised' "${work_dir}/received")" \
+    "$(printf '@error_raised\truntime\t4\tpanic\ttoo far\tfile\tMain.lean\tstart_column\t21\traw\tPANIC at check Main:4:20: too far')"
+check "crashes: exit code" "${program_exit_code}" 1
+
+echo "throws: an uncaught exception is sent"
+build_program program-tests/throws
+run_program 'ok'
+check "throws: error" "$(grep '^@error_raised' "${work_dir}/received")" \
+    "$(printf '@error_raised\truntime\t\tIO.Error.userError\tboom\traw\tuncaught exception: boom')"
+check "throws: exit code" "${program_exit_code}" 1
 
 echo "does-not-compile: a program that was never built doesn't run"
 run_program 'ok'
