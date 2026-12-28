@@ -130,12 +130,22 @@ The program's output, error output and exit code are its own.
 
 The runner also sends each error on the calls pipe as `@error_raised`, and `@launched` lists `programs.structured_errors`.
 
-`bin/build-program.sh` checks each file with `lean --json` and prints the messages as Lean prints them without `--json`. If a file doesn't compile, it sends each of its errors, with the kind `compile`, the line, the error's name where Lean has one (such as `lean.unknownIdentifier`), the message, the file, the columns and the text Lean prints. Columns count from 1. After a syntax error, Lean still checks what it parsed, so the errors that follow from it would only confuse. If a file has a syntax error, the build sends only the first one, with the kind `syntax`. Lean marks a syntax error with `keepFullRange` in its JSON.
+`bin/build-program.sh` checks each file with `lean --json` and prints the messages as Lean prints them without `--json`.
+If a file doesn't compile, it sends each of its errors, with the kind `compile`, the line, the error's name where Lean has one (such as `lean.unknownIdentifier`), the message, the file, the columns and the text Lean prints.
+Columns count from 1.
+After a syntax error, Lean still checks what it parsed, so the errors that follow from it would only confuse.
+If a file has a syntax error, the build sends only the first one, with the kind `syntax`.
+Lean marks a syntax error with `keepFullRange` in its JSON.
 
 At run time, `program/worlds_errors.c` is linked into the program:
 
-- An exception that nothing catches is sent with the kind `runtime`, the constructor of the `IO.Error` as its type (such as `IO.Error.userError`) and its message. It has no line.
-- A panic, such as `panic!` or `xs[5]!` on a shorter array, stops the program with exit code 1. In plain Lean the program carries on with a default value. `bin/run-program.sh` passes the error output through `program/panics.awk`, which sends the panic with the type `panic`. A `panic!` in `Main.lean` gives its line and column. A panic in Lean's library, such as `Option.get!`, gives no line.
+- An exception that nothing catches is sent with the kind `runtime`, the constructor of the `IO.Error` as its type (such as `IO.Error.userError`) and its message.
+  It has no line.
+- A panic, such as `panic!` or `xs[5]!` on a shorter array, stops the program with exit code 1.
+  In plain Lean the program carries on with a default value.
+  `bin/run-program.sh` passes the error output through `program/panics.awk`, which sends the panic with the type `panic`.
+  A `panic!` in `Main.lean` gives its line and column.
+  A panic in Lean's library, such as `Option.get!`, gives no line.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 
