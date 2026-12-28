@@ -124,7 +124,13 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.stdout_per_line`, separated by tabs.
+
+### Prints with their lines
+
+The runner also sends each print in `Main.lean` on the calls pipe as `@stdout_written`, with the line of the print and the text, and `@launched` lists `programs.stdout_per_line`. The print then doesn't reach the program's output.
+
+`bin/build-program.sh` puts `program/WorldsStdout.lean` next to the program and imports it at the top of the folder's `Interop.lean`. Its macro turns each `IO.println x` and `IO.print x` in `Main.lean` into a print that knows its place in the file, so `IO.println (← greet "Bob")` names its own line after `greet` has printed on another. Other prints, such as `(← IO.getStdout).putStrLn`, a print after `open IO`, and prints in the student's other files, go to the output as before.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 

@@ -19,7 +19,7 @@ if [[ -z "$1" ]]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.stdout_per_line\n' > "${INTEROP_CALLS}"
 fi
 
 # Find the toolchain from lean-toolchain directly, as bin/fast-run.sh does.
@@ -32,6 +32,13 @@ toolchain="${ELAN_HOME:-/usr/local/elan}/toolchains/${toolchain_name}"
 
 mkdir -p build
 export LEAN_PATH=build
+
+# Every file that uses a world imports Interop.lean, which now imports WorldsStdout.lean, so its
+# macro sees each print in Main.lean. Read program/WorldsStdout.lean for how it works.
+cp "${runner_dir}/program/WorldsStdout.lean" WorldsStdout.lean
+if [[ -f Interop.lean ]] && ! grep -qx 'import WorldsStdout' Interop.lean; then
+    { echo 'import WorldsStdout'; cat Interop.lean; } > build/Interop.lean && mv build/Interop.lean Interop.lean
+fi
 
 # Lean runs an `#eval` while it compiles, and that code must not reach the caller.
 unset INTEROP_CALLS INTEROP_REPLIES
