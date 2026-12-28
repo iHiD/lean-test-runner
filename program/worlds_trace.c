@@ -24,6 +24,10 @@ extern int memcmp(const void *a, const void *b, size_t size);
 static int calls_fd = -2;
 static long lines_sent = 0;
 static int stopped = 0;
+static long current_line = 0;
+
+// The line that is running, for other parts of the runner, such as an error that has no line.
+LEAN_EXPORT long worlds_trace_current_line(void) { return current_line; }
 
 static void write_all(int fd, const char *text, size_t size) {
     while (size > 0) {
@@ -52,8 +56,15 @@ static void send(const char *text, size_t size) {
 
 static void trace(const char *text, size_t size) {
     static const char line_started[] = "@line_started\t";
+    int is_line = size >= sizeof line_started - 1 && memcmp(text, line_started, sizeof line_started - 1) == 0;
+    // The current line stays right after the limit, for an error on a later line.
+    if (is_line) {
+        current_line = 0;
+        for (size_t i = sizeof line_started - 1; i < size && text[i] >= '0' && text[i] <= '9'; i++)
+            current_line = current_line * 10 + (text[i] - '0');
+    }
     if (stopped || size == 0) return;
-    if (size >= sizeof line_started - 1 && memcmp(text, line_started, sizeof line_started - 1) == 0) {
+    if (is_line) {
         if (++lines_sent > WORLDS_LINE_LIMIT) {
             static const char lines_stopped[] = "@lines_stopped\t";
             size_t line_size = size - (sizeof line_started - 1);
