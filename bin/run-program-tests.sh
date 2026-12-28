@@ -73,13 +73,21 @@ check "maze: output" "$(cat "${work_dir}/output")" "Finished"
 
 echo "maze: a failed call stops the program"
 run_program 'error\tYou walked into a wall'
-check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 4,"
+check "maze, failed call: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.executed_lines,@line_started 4,program_started 0,move 4,"
 check "maze, failed call: exit code" "${program_exit_code}" 1
 
 echo "maze: a done reply ends the program"
 run_program 'done'
-check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout,program_started 0,move 4,"
+check "maze, done: calls" "$(tr '\n\t' ', ' < "${work_dir}/received")" "@launched tests.results_per_test tests.task_ids programs.stdout programs.executed_lines,@line_started 4,program_started 0,move 4,"
 check "maze, done: exit code" "${program_exit_code}" 0
+
+echo "variables: each line and each variable it sets, in pure code too"
+build_program program-tests/variables
+check "variables: build exit code" "${build_exit_code}" 0
+check "variables: build output" "$(cat "${work_dir}/build_output")" ""
+run_program 'ok'
+diff "${work_dir}/received" program-tests/variables/expected_calls.txt || exit_code=1
+check "variables: output" "$(cat "${work_dir}/output")" "2 3 done"
 
 echo "does-not-compile: the compiler's error and exit code come back"
 build_program program-tests/does-not-compile

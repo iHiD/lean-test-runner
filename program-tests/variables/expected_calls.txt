@@ -1,0 +1,26 @@
+@launched	tests.results_per_test	tests.task_ids	programs.stdout	programs.executed_lines
+@line_started	15
+@line_started	10
+@line_started	11
+program_started	0
+move	11
+@line_started	11
+move	11
+@line_started	12
+@variable_changed	15	walked	2
+@line_started	16
+@variable_changed	16	first	2
+@line_started	17
+@line_started	4
+@variable_changed	4	total	0
+@line_started	5
+@variable_changed	5	i	1
+@line_started	6
+@variable_changed	6	total	1
+@variable_changed	5	i	2
+@line_started	6
+@variable_changed	6	total	3
+@line_started	7
+@variable_changed	17	a	3
+@variable_changed	17	b	"done"
+@line_started	18

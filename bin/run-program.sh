@@ -25,7 +25,10 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' >&9
+    features='tests.results_per_test\ttests.task_ids\tprograms.stdout'
+    # The build leaves build/untraced if Main.lean only compiled without the tracer.
+    [[ -f "${1%/}/build/untraced" ]] || features+='\tprograms.executed_lines'
+    printf "@launched\t${features}\n" >&9
 fi
 
 cd "${1%/}" || exit 1

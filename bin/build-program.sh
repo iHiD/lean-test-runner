@@ -9,6 +9,8 @@
 # Output:
 # The compiler's output goes to the error output, and the exit code is the compiler's.
 # The built program is left in the folder as "program", and the compiler's other files in "build/".
+# If Main.lean only compiles untraced, the build leaves "build/untraced", and bin/run-program.sh
+# leaves programs.executed_lines out of @launched.
 
 # Example:
 # ./bin/build-program.sh path/to/program/folder/
@@ -19,7 +21,7 @@ if [[ -z "$1" ]]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
 fi
 
 # Find the toolchain from lean-toolchain directly, as bin/fast-run.sh does.
@@ -32,6 +34,14 @@ toolchain="${ELAN_HOME:-/usr/local/elan}/toolchains/${toolchain_name}"
 
 mkdir -p build
 export LEAN_PATH=build
+rm -f build/untraced
+
+# Every file that uses a world imports Interop.lean, which now imports the tracer, so its
+# macro sees each `do` block in Main.lean. Read program/WorldsTrace.lean for how it works.
+cp "${runner_dir}/program/WorldsTrace.lean" WorldsTrace.lean
+if [[ -f Interop.lean ]] && ! grep -qx 'import WorldsTrace' Interop.lean; then
+    { echo 'import WorldsTrace'; cat Interop.lean; } > build/Interop.lean && mv build/Interop.lean Interop.lean
+fi
 
 # Lean runs an `#eval` while it compiles, and that code must not reach the caller.
 unset INTEROP_CALLS INTEROP_REPLIES
@@ -62,16 +72,30 @@ build_module () {
         fi
     done < <(sed -nE 's/^[[:space:]]*(public[[:space:]]+)?(meta[[:space:]]+)?import[[:space:]]+(all[[:space:]]+)?([^[:space:]]+).*/\4/p' "${file}.lean")
     mkdir -p "build/$(dirname "${file}")"
-    # Lean prints its errors and warnings to the output. A file is named with "./" so that
-    # `include_str` in it can find the folder.
-    "${toolchain}/bin/lean" "./${file}.lean" -o "build/${file}.olean" -c "build/${file}.c" >&2 || return
-    "${toolchain}/bin/clang" -c -o "build/${file}.o" "build/${file}.c" "${cflags[@]}" >&2 &
+    local defines=()
+    if [[ "${module}" == Main ]]; then
+        # The plain build runs only if the traced one fails, so that the student sees the
+        # errors of their own code. Then the program runs untraced.
+        defines=(-Dlean_dbg_trace=worlds_dbg_trace)
+        if ! WORLDS_TRACE=1 "${toolchain}/bin/lean" ./Main.lean -o build/Main.olean -c build/Main.c > build/traced-output 2>&1; then
+            "${toolchain}/bin/lean" ./Main.lean -o build/Main.olean -c build/Main.c >&2 || return
+            touch build/untraced
+        fi
+    else
+        # Lean prints its errors and warnings to the output. A file is named with "./" so that
+        # `include_str` in it can find the folder.
+        "${toolchain}/bin/lean" "./${file}.lean" -o "build/${file}.olean" -c "build/${file}.c" >&2 || return
+    fi
+    "${toolchain}/bin/clang" -c -o "build/${file}.o" "build/${file}.c" "${cflags[@]}" "${defines[@]}" >&2 &
     pids+=($!)
     objects+=("build/${file}.o")
 }
 
 build_module Main
 exit_code=$?
+"${toolchain}/bin/clang" -c -o build/worlds_trace.o "${runner_dir}/program/worlds_trace.c" "${cflags[@]}" >&2 &
+pids+=($!)
+objects+=(build/worlds_trace.o)
 for pid in "${pids[@]}"; do
     wait "${pid}" || exit_code=1
 done
