@@ -33,12 +33,12 @@ toolchain_name=$(sed 's#/#--#; s#:#---#' "${runner_dir}/lean-toolchain")
 toolchain="${ELAN_HOME:-/usr/local/elan}/toolchains/${toolchain_name}"
 
 mkdir -p build
-export LEAN_PATH=build
+# The image holds the .olean of each file in program/. Read bin/precompile-program.sh.
+export LEAN_PATH="build:${runner_dir}/program/build"
 rm -f build/untraced
 
 # Every file that uses a world imports Interop.lean, which now imports the tracer, so its
 # macro sees each `do` block in Main.lean. Read program/WorldsTrace.lean for how it works.
-cp "${runner_dir}/program/WorldsTrace.lean" WorldsTrace.lean
 if [[ -f Interop.lean ]] && ! grep -qx 'import WorldsTrace' Interop.lean; then
     { echo 'import WorldsTrace'; cat Interop.lean; } > build/Interop.lean && mv build/Interop.lean Interop.lean
 fi
@@ -53,7 +53,8 @@ cflags=(
     -nostdinc -isystem "${toolchain}/include/clang" -O3 -DNDEBUG -DLEAN_EXPORTING
 )
 
-objects=()
+# The image holds an object file for each file in program/, so they are linked as they are.
+objects=("${runner_dir}"/program/build/*.o)
 pids=()
 built=" "
 
@@ -93,9 +94,6 @@ build_module () {
 
 build_module Main
 exit_code=$?
-"${toolchain}/bin/clang" -c -o build/worlds_trace.o "${runner_dir}/program/worlds_trace.c" "${cflags[@]}" >&2 &
-pids+=($!)
-objects+=(build/worlds_trace.o)
 for pid in "${pids[@]}"; do
     wait "${pid}" || exit_code=1
 done

@@ -131,7 +131,7 @@ The program's output, error output and exit code are its own.
 The runner also sends each line of `Main.lean` that runs, as `@line_started` and the line, and each variable that a line sets, as `@variable_changed`, the line, the name and the value.
 `@launched` then lists `programs.executed_lines` too.
 
-`bin/build-program.sh` puts `program/WorldsTrace.lean` next to the program and imports it at the top of the folder's `Interop.lean`.
+The image compiles `program/WorldsTrace.lean` once, with `bin/precompile-program.sh`, and `bin/build-program.sh` imports it at the top of the folder's `Interop.lean`.
 It holds a macro on `do` blocks, which runs while `Main.lean` compiles.
 Before each step of a `do` block it adds a `dbg_trace` with the step's line, and after each `let`, reassignment and `for` it adds one that reports the variable.
 A value is shown with `Repr`, or as `<value>` if its type has no `Repr`.

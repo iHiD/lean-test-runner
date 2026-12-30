@@ -2,8 +2,8 @@
 Sends each line of Main.lean that runs as `@line_started`, and each variable that a line
 sets as `@variable_changed`.
 
-bin/build-program.sh puts this file next to the student's files and imports it at the top of
-Interop.lean, so every file that uses a world sees the `macro_rules` below. With WORLDS_TRACE
+The image compiles this file once, with bin/precompile-program.sh, and bin/build-program.sh
+imports it at the top of Interop.lean, so every file that uses a world sees the `macro_rules` below. With WORLDS_TRACE
 set while Main.lean compiles, the macro rewrites each `do` block in Main.lean. Before each
 step it puts a `dbg_trace` step with the step's line, and after each `let`, reassignment and
 `for` it puts one that reports the variable. The student's own syntax is kept, so errors and
@@ -16,10 +16,8 @@ worlds_trace.c, and that file writes it to the calls pipe.
 -/
 namespace Worlds.Trace
 
-private def source : String := include_str "Main.lean"
-
--- The byte offset where each line of Main.lean starts.
-private def lineStarts : Array Nat := Id.run do
+-- The byte offset where each line of a file starts.
+private def lineStarts (source : String) : Array Nat := Id.run do
   let mut starts := #[0]
   let bytes := source.toUTF8
   for i in [0:bytes.size] do
@@ -27,7 +25,7 @@ private def lineStarts : Array Nat := Id.run do
       starts := starts.push (i + 1)
   return starts
 
-private def lineOf (offset : Nat) : Nat := Id.run do
+private def lineOf (lineStarts : Array Nat) (offset : Nat) : Nat := Id.run do
   let mut low := 0
   let mut high := lineStarts.size
   -- The line is the last one that starts at or before the offset.
@@ -41,7 +39,7 @@ private def escape (s : String) : String :=
 
 -- worlds_trace.c sends a message that starts with this character, and prints any other
 -- message as `dbg_trace` does, so a student's own `dbg_trace` still works.
-def lineMsg (offset : Nat) : String := s!"\x01@line_started\t{lineOf offset}"
+def lineMsg (line : Nat) : String := s!"\x01@line_started\t{line}"
 
 /-- Shows a value with `Repr`, or as `<value>` if its type has no `Repr`. -/
 class Show (α : Sort u) where
@@ -55,8 +53,8 @@ can't compute it once and keep the answer. -/
 @[extern "worlds_trace_stopped"] opaque stopped (offset : @& Nat) : Bool
 
 -- Once the line limit is reached, values are no longer formatted, so a long loop stays fast.
-@[noinline] def varMsg [Show α] (offset : Nat) (name : String) (value : α) : String :=
-  if stopped offset then "\x01" else s!"\x01@variable_changed\t{lineOf offset}\t{name}\t{escape (Show.fmt value)}"
+@[noinline] def varMsg [Show α] (offset line : Nat) (name : String) (value : α) : String :=
+  if stopped offset then "\x01" else s!"\x01@variable_changed\t{line}\t{name}\t{escape (Show.fmt value)}"
 
 /-- Whether the build asked for tracing. The macro runs inside the compiler, which can read
 the environment, so a plain build of the same files gives the student's own errors. -/
@@ -71,6 +69,12 @@ macro_rules | `(worlds_trace_marker%) => `(pure ())
 open Lean
 
 private def offsetOf? (stx : Syntax) : Option Nat := stx.getPos?.map (·.byteIdx)
+
+-- The text of the file that a piece of syntax was read from.
+private partial def sourceOf? (stx : Syntax) : Option String :=
+  match stx.getHeadInfo with
+  | .original leading .. => some leading.str
+  | _ => stx.getArgs.findSome? sourceOf?
 
 private def isMarked (items : Array Syntax) : Bool :=
   items.any fun item => item[0].isOfKind `Lean.Parser.Term.doExpr && item[0][0].isOfKind ``marker
@@ -118,13 +122,14 @@ private def isBinding (elem : Syntax) : Bool :=
 
 private def item (elem : Syntax) : Syntax := mkNode `Lean.Parser.Term.doSeqItem #[elem, mkNullNode]
 
-private def lineItem (offset : Nat) : MacroM Syntax := do
-  return item (← `(doElem| dbg_trace "{Worlds.Trace.lineMsg $(quote offset)}"))
+private def lineItem (starts : Array Nat) (offset : Nat) : MacroM Syntax := do
+  return item (← `(doElem| dbg_trace "{Worlds.Trace.lineMsg $(quote (lineOf starts offset))}"))
 
-private def varItems (offset : Nat) (names : Array Syntax) : MacroM (Array Syntax) :=
+private def varItems (starts : Array Nat) (offset : Nat) (names : Array Syntax) : MacroM (Array Syntax) :=
   names.mapM fun id => do
     let name := quote id.getId.toString
-    return item (← `(doElem| dbg_trace "{Worlds.Trace.varMsg $(quote offset) $name $(⟨id⟩)}"))
+    let line := quote (lineOf starts offset)
+    return item (← `(doElem| dbg_trace "{Worlds.Trace.varMsg $(quote offset) $line $name $(⟨id⟩)}"))
 
 private def seqItems (seq : Syntax) : Array Syntax :=
   if seq.isOfKind `Lean.Parser.Term.doSeqIndent then seq[0].getArgs else seq[1].getArgs
@@ -137,49 +142,49 @@ private def isSeq (stx : Syntax) : Bool :=
   stx.isOfKind `Lean.Parser.Term.doSeqIndent || stx.isOfKind `Lean.Parser.Term.doSeqBracketed
 
 mutual
-private partial def instrumentSeq (items : Array Syntax) : MacroM (Array Syntax) := do
+private partial def instrumentSeq (starts : Array Nat) (items : Array Syntax) : MacroM (Array Syntax) := do
   let mut out := #[]
   for it in items do
     let elem := it[0]
-    let instrumented ← instrumentElem elem
+    let instrumented ← instrumentElem starts elem
     match offsetOf? elem with
     | none => out := out.push (it.setArg 0 instrumented)
     | some offset =>
-      out := out.push (← lineItem offset)
+      out := out.push (← lineItem starts offset)
       out := out.push (it.setArg 0 instrumented)
       if isBinding elem then
-        out := out ++ (← varItems offset (boundNames elem))
+        out := out ++ (← varItems starts offset (boundNames elem))
   return out
 
-private partial def instrumentElem (stx : Syntax) : MacroM Syntax := do
+private partial def instrumentElem (starts : Array Nat) (stx : Syntax) : MacroM Syntax := do
   -- A nested `do` term gets its own expansion.
   if stx.isOfKind `Lean.Parser.Term.do then return stx
   if isSeq stx then
-    return withSeqItems stx (← instrumentSeq (seqItems stx))
+    return withSeqItems stx (← instrumentSeq starts (seqItems stx))
   if stx.isOfKind `Lean.Parser.Term.doLetElse then
     -- The steps after `let some y := e | alt` are inside this step, so the report of `y`
     -- goes first in them.
     let stx ← stx.getArgs.size.foldM (init := stx) fun i _ acc => do
-      return acc.setArg i (← instrumentElem acc[i])
+      return acc.setArg i (← instrumentElem starts acc[i])
     let rest := stx[stx.getNumArgs - 1]
     if let some offset := offsetOf? stx then
       if rest.getNumArgs > 0 && isSeq rest[0] then
-        let vars ← varItems offset (patternNames stx[3])
+        let vars ← varItems starts offset (patternNames stx[3])
         return stx.setArg (stx.getNumArgs - 1)
           (rest.setArg 0 (withSeqItems rest[0] (vars ++ seqItems rest[0])))
     return stx
   if stx.isOfKind `Lean.Parser.Term.doFor then
     -- Each pass of a `for` reports its variable on the `for` line.
     let stx ← stx.getArgs.size.foldM (init := stx) fun i _ acc => do
-      return acc.setArg i (← instrumentElem acc[i])
+      return acc.setArg i (← instrumentElem starts acc[i])
     let body := stx[stx.getNumArgs - 1]
     if let some offset := offsetOf? stx then
       if isSeq body then
         let names := stx[1].getArgs.foldl (fun names decl => names ++ patternNames decl[1]) #[]
-        return stx.setArg (stx.getNumArgs - 1) (withSeqItems body ((← varItems offset names) ++ seqItems body))
+        return stx.setArg (stx.getNumArgs - 1) (withSeqItems body ((← varItems starts offset names) ++ seqItems body))
     return stx
   match stx with
-  | .node info kind args => return .node info kind (← args.mapM instrumentElem)
+  | .node info kind args => return .node info kind (← args.mapM (instrumentElem starts))
   | _ => return stx
 end
 
@@ -188,7 +193,10 @@ macro_rules
     if !tracing () || (← read).quotContext.getRoot != `Main then Macro.throwUnsupported
     let items := seqItems seq.raw
     if isMarked items then Macro.throwUnsupported
-    let instrumented ← instrumentElem seq.raw
+    -- Lean keeps the whole text of Main.lean with each token it read, so the macro finds each
+    -- step's line while Main.lean compiles, and this file doesn't depend on Main.lean.
+    let some source := sourceOf? (← getRef) | Macro.throwUnsupported
+    let instrumented ← instrumentElem (lineStarts source) seq.raw
     let marker ← `(doElem| worlds_trace_marker%)
     let newSeq := mkNode `Lean.Parser.Term.doSeqIndent #[mkNullNode (#[item marker] ++ seqItems instrumented)]
     let doTerm : Term := ⟨mkNode `Lean.Parser.Term.do #[mkAtom "do", newSeq]⟩
