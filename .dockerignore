@@ -11,3 +11,4 @@ bin/run-tests.sh
 tests/
 program-tests/
 bin/run-program-tests.sh
+program/build/
