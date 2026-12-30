@@ -126,6 +126,23 @@ The program's output, error output and exit code are its own.
 
 `bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids` and `programs.stdout`, separated by tabs.
 
+### Executed lines
+
+The runner also sends each line of `Main.lean` that runs, as `@line_started` and the line, and each variable that a line sets, as `@variable_changed`, the line, the name and the value.
+`@launched` then lists `programs.executed_lines` too.
+
+The image compiles `program/WorldsTrace.lean` once, with `bin/precompile-program.sh`, and `bin/build-program.sh` imports it at the top of the folder's `Interop.lean`.
+It holds a macro on `do` blocks, which runs while `Main.lean` compiles.
+Before each step of a `do` block it adds a `dbg_trace` with the step's line, and after each `let`, reassignment and `for` it adds one that reports the variable.
+A value is shown with `Repr`, or as `<value>` if its type has no `Repr`.
+Main.c is compiled with `-Dlean_dbg_trace=worlds_dbg_trace`, so each message goes to `program/worlds_trace.c`, which writes it to the calls pipe.
+After 10,000 lines it sends `@lines_stopped` and the line, and the program carries on with no more lines.
+
+If `Main.lean` doesn't compile with the macro, the build compiles it again without it, so the compiler's errors describe the student's own code.
+If that build works, the program runs untraced and `@launched` leaves out `programs.executed_lines`.
+
+Code outside a `do` block, such as a function defined by pattern matching, sends no lines, and nor do the student's other files.
+
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 
 ## Benchmarking
