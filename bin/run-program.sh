@@ -25,12 +25,13 @@ fi
 # the pipe until it closes also reads the program's calls.
 if [ -n "${INTEROP_CALLS:-}" ]; then
     exec 9> "${INTEROP_CALLS}"
-    features='tests.results_per_test\ttests.task_ids\tprograms.stdout'
     # The build leaves build/untraced if Main.lean only compiled without the tracer.
-    [[ -f "${1%/}/build/untraced" ]] || features+='\tprograms.executed_lines'
-    printf "@launched\t${features}\n" >&9
+    traced='\tprograms.executed_lines'
+    [[ -f "${1%/}/build/untraced" ]] && traced=''
+    printf "@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout${traced}\tprograms.structured_errors\tprograms.stdout_per_line\n" >&9
 fi
 
+runner_dir=$(dirname "$(dirname "$(realpath "$0")")")
 cd "${1%/}" || exit 1
 
 if [[ ! -x program ]]; then
@@ -38,4 +39,13 @@ if [[ ! -x program ]]; then
     exit 1
 fi
 
-exec ./program
+if [ -z "${INTEROP_CALLS:-}" ]; then
+    exec ./program
+fi
+
+# The program's error output goes through program/panics.awk, which sends a panic as an
+# error. The script waits for it, so the error is on the pipe before the script ends.
+./program 2> >(gawk -v calls="${INTEROP_CALLS}" -f "${runner_dir}/program/panics.awk" >&2)
+exit_code=$?
+wait $!
+exit "${exit_code}"

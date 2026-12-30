@@ -21,7 +21,7 @@ if [[ -z "$1" ]]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\n' > "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.executed_lines\tprograms.structured_errors\tprograms.stdout_per_line\n' > "${INTEROP_CALLS}"
 fi
 
 # Find the toolchain from lean-toolchain directly, as bin/fast-run.sh does.
@@ -43,8 +43,29 @@ if [[ -f Interop.lean ]] && ! grep -qx 'import WorldsTrace' Interop.lean; then
     { echo 'import WorldsTrace'; cat Interop.lean; } > build/Interop.lean && mv build/Interop.lean Interop.lean
 fi
 
+# Every file that uses a world imports Interop.lean, which now imports WorldsStdout.lean, so its
+# macro sees each print in Main.lean. Read program/WorldsStdout.lean for how it works.
+if [[ -f Interop.lean ]] && ! grep -qx 'import WorldsStdout' Interop.lean; then
+    { echo 'import WorldsStdout'; cat Interop.lean; } > build/Interop.lean && mv build/Interop.lean Interop.lean
+fi
+
 # Lean runs an `#eval` while it compiles, and that code must not reach the caller.
+calls="${INTEROP_CALLS:-}"
 unset INTEROP_CALLS INTEROP_REPLIES
+
+# Checks one file with `lean --json`. It prints Lean's messages as Lean prints them without
+# --json, and sends each error on the calls pipe as @error_raised.
+# $1: the file, such as ./Main.lean, then lean's other arguments
+check_file () {
+    local exit_code
+    "${toolchain}/bin/lean" --json "$@" > build/messages.json
+    exit_code=$?
+    jq -R -s -j --arg mode text -f "${runner_dir}/program/messages.jq" build/messages.json >&2
+    if (( exit_code != 0 )) && [[ -n "${calls}" ]]; then
+        jq -R -s -j --arg mode events -f "${runner_dir}/program/messages.jq" build/messages.json >> "${calls}"
+    fi
+    return "${exit_code}"
+}
 
 # These are the flags lake passes to clang for each module.
 cflags=(
@@ -79,13 +100,13 @@ build_module () {
         # errors of their own code. Then the program runs untraced.
         defines=(-Dlean_dbg_trace=worlds_dbg_trace)
         if ! WORLDS_TRACE=1 "${toolchain}/bin/lean" ./Main.lean -o build/Main.olean -c build/Main.c > build/traced-output 2>&1; then
-            "${toolchain}/bin/lean" ./Main.lean -o build/Main.olean -c build/Main.c >&2 || return
+            check_file ./Main.lean -o build/Main.olean -c build/Main.c || return
             touch build/untraced
         fi
     else
-        # Lean prints its errors and warnings to the output. A file is named with "./" so that
+        # Lean's errors and warnings go to the error output. A file is named with "./" so that
         # `include_str` in it can find the folder.
-        "${toolchain}/bin/lean" "./${file}.lean" -o "build/${file}.olean" -c "build/${file}.c" >&2 || return
+        check_file "./${file}.lean" -o "build/${file}.olean" -c "build/${file}.c" || return
     fi
     "${toolchain}/bin/clang" -c -o "build/${file}.o" "build/${file}.c" "${cflags[@]}" "${defines[@]}" >&2 &
     pids+=($!)
@@ -100,6 +121,8 @@ done
 (( exit_code == 0 )) || exit "${exit_code}"
 
 # Link against libleanshared.so, as bin/fast-run.sh does.
+# program/worlds_errors.c defines the runtime's functions for uncaught exceptions and panics,
+# so it can send them as @error_raised.
 exec "${toolchain}/bin/clang" -o program "${objects[@]}" \
     -L "${toolchain}/lib/lean" --sysroot "${toolchain}" -L "${toolchain}/lib" -L "${toolchain}/lib/glibc" \
     -lc -lc_nonshared -Wl,--as-needed -l:ld.so -Wl,--no-as-needed -lpthread_nonshared \
