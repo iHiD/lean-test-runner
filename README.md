@@ -137,7 +137,8 @@ After a syntax error, Lean still checks what it parsed, so the errors that follo
 If a file has a syntax error, the build sends only the first one, with the kind `syntax`.
 Lean marks a syntax error with `keepFullRange` in its JSON.
 
-At run time, `program/worlds_errors.c` is linked into the program:
+The image compiles `program/worlds_errors.c` once, with `bin/precompile-program.sh`, and the build links it into the program.
+At run time it does this:
 
 - An exception that nothing catches is sent with the kind `runtime`, the constructor of the `IO.Error` as its type (such as `IO.Error.userError`) and its message.
   It has no line.

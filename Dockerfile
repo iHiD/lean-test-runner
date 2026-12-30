@@ -32,6 +32,9 @@ COPY --from=builder /opt/test-runner /opt/test-runner
 WORKDIR /opt/test-runner
 COPY . .
 
+# Compile the files that bin/build-program.sh adds to every program, once.
+RUN bin/precompile-program.sh
+
 # List the toolchain files every run reads, for bin/run.sh to load into the page cache
 # at the start of each run: the Init library's .olean, .ir and related files, the shared
 # Lean library, and clang's LLVM libraries and linker.

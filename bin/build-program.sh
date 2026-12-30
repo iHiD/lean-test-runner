@@ -31,7 +31,8 @@ toolchain_name=$(sed 's#/#--#; s#:#---#' "${runner_dir}/lean-toolchain")
 toolchain="${ELAN_HOME:-/usr/local/elan}/toolchains/${toolchain_name}"
 
 mkdir -p build
-export LEAN_PATH=build
+# The image holds the .olean of each file in program/. Read bin/precompile-program.sh.
+export LEAN_PATH="build:${runner_dir}/program/build"
 
 # Lean runs an `#eval` while it compiles, and that code must not reach the caller.
 calls="${INTEROP_CALLS:-}"
@@ -58,7 +59,8 @@ cflags=(
     -nostdinc -isystem "${toolchain}/include/clang" -O3 -DNDEBUG -DLEAN_EXPORTING
 )
 
-objects=()
+# The image holds an object file for each file in program/, so they are linked as they are.
+objects=("${runner_dir}"/program/build/*.o)
 pids=()
 built=" "
 
@@ -95,9 +97,6 @@ done
 # Link against libleanshared.so, as bin/fast-run.sh does.
 # program/worlds_errors.c defines the runtime's functions for uncaught exceptions and panics,
 # so it can send them as @error_raised.
-"${toolchain}/bin/clang" -c -o build/worlds_errors.o "${runner_dir}/program/worlds_errors.c" "${cflags[@]}" >&2 || exit 1
-objects+=(build/worlds_errors.o)
-
 exec "${toolchain}/bin/clang" -o program "${objects[@]}" \
     -L "${toolchain}/lib/lean" --sysroot "${toolchain}" -L "${toolchain}/lib" -L "${toolchain}/lib/glibc" \
     -lc -lc_nonshared -Wl,--as-needed -l:ld.so -Wl,--no-as-needed -lpthread_nonshared \
