@@ -19,7 +19,7 @@ if [[ -z "$1" ]]; then
 fi
 
 if [ -n "${INTEROP_CALLS:-}" ]; then
-    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\n' > "${INTEROP_CALLS}"
+    printf '@launched\ttests.results_per_test\ttests.task_ids\tprograms.stdout\tprograms.stdout_per_line\n' > "${INTEROP_CALLS}"
 fi
 
 # Find the toolchain from lean-toolchain directly, as bin/fast-run.sh does.
@@ -31,7 +31,14 @@ toolchain_name=$(sed 's#/#--#; s#:#---#' "${runner_dir}/lean-toolchain")
 toolchain="${ELAN_HOME:-/usr/local/elan}/toolchains/${toolchain_name}"
 
 mkdir -p build
-export LEAN_PATH=build
+# The image holds the .olean of each file in program/. Read bin/precompile-program.sh.
+export LEAN_PATH="build:${runner_dir}/program/build"
+
+# Every file that uses a world imports Interop.lean, which now imports WorldsStdout.lean, so its
+# macro sees each print in Main.lean. Read program/WorldsStdout.lean for how it works.
+if [[ -f Interop.lean ]] && ! grep -qx 'import WorldsStdout' Interop.lean; then
+    { echo 'import WorldsStdout'; cat Interop.lean; } > build/Interop.lean && mv build/Interop.lean Interop.lean
+fi
 
 # Lean runs an `#eval` while it compiles, and that code must not reach the caller.
 unset INTEROP_CALLS INTEROP_REPLIES
@@ -43,7 +50,8 @@ cflags=(
     -nostdinc -isystem "${toolchain}/include/clang" -O3 -DNDEBUG -DLEAN_EXPORTING
 )
 
-objects=()
+# The image holds an object file for each file in program/, so they are linked as they are.
+objects=("${runner_dir}"/program/build/*.o)
 pids=()
 built=" "
 
