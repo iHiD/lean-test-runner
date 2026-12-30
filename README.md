@@ -124,7 +124,7 @@ The caller sets `INTEROP_CALLS` and `INTEROP_REPLIES` to the paths of two named 
 The program inherits them, and its library uses them to send each call to the caller and read the reply.
 The program's output, error output and exit code are its own.
 
-`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout` and `programs.structured_errors`, separated by tabs.
+`bin/build-program.sh` and `bin/run-program.sh` each start by sending one line on the calls pipe, which names the runner's features: `@launched`, then `tests.results_per_test`, `tests.task_ids`, `programs.stdout`, `programs.executed_lines`, `programs.structured_errors` and `programs.stdout_per_line`, separated by tabs.
 
 ### Errors as data
 
@@ -141,7 +141,7 @@ The image compiles `program/worlds_errors.c` once, with `bin/precompile-program.
 At run time it does this:
 
 - An exception that nothing catches is sent with the kind `runtime`, the constructor of the `IO.Error` as its type (such as `IO.Error.userError`) and its message.
-  It has no line.
+  An exception carries no line, so the error has the line that was running, from the line tracer.
 - A panic, such as `panic!` or `xs[5]!` on a shorter array, stops the program with exit code 1.
   In plain Lean the program carries on with a default value.
   `bin/run-program.sh` passes the error output through `program/panics.awk`, which sends the panic with the type `panic`.
@@ -164,6 +164,15 @@ If `Main.lean` doesn't compile with the macro, the build compiles it again witho
 If that build works, the program runs untraced and `@launched` leaves out `programs.executed_lines`.
 
 Code outside a `do` block, such as a function defined by pattern matching, sends no lines, and nor do the student's other files.
+
+### Prints with their lines
+
+The runner also sends each print in `Main.lean` on the calls pipe as `@stdout_written`, with the line of the print and the text, and `@launched` lists `programs.stdout_per_line`.
+The print then doesn't reach the program's output.
+
+The image compiles `program/WorldsStdout.lean` once, with `bin/precompile-program.sh`, and `bin/build-program.sh` imports it at the top of the folder's `Interop.lean`.
+Its macro turns each `IO.println x` and `IO.print x` in `Main.lean` into a print that knows its place in the file, so `IO.println (← greet "Bob")` names its own line after `greet` has printed on another.
+Other prints, such as `(← IO.getStdout).putStrLn`, a print after `open IO`, and prints in the student's other files, go to the output as before.
 
 `./bin/run-tests-in-docker.sh` also runs `bin/run-program-tests.sh`, which builds and runs the programs in `program-tests/` with a stand-in for the caller.
 

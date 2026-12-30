@@ -1,4 +1,4 @@
-@launched	tests.results_per_test	tests.task_ids	programs.stdout	programs.executed_lines
+@launched	tests.results_per_test	tests.task_ids	programs.stdout	programs.executed_lines	programs.structured_errors	programs.stdout_per_line
 @line_started	15
 @line_started	10
 @line_started	11
@@ -24,3 +24,4 @@ move	11
 @variable_changed	17	a	3
 @variable_changed	17	b	"done"
 @line_started	18
+@stdout_written	18	2 3 done\n
