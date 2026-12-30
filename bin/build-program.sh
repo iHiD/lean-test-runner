@@ -31,11 +31,11 @@ toolchain_name=$(sed 's#/#--#; s#:#---#' "${runner_dir}/lean-toolchain")
 toolchain="${ELAN_HOME:-/usr/local/elan}/toolchains/${toolchain_name}"
 
 mkdir -p build
-export LEAN_PATH=build
+# The image holds the .olean of each file in program/. Read bin/precompile-program.sh.
+export LEAN_PATH="build:${runner_dir}/program/build"
 
 # Every file that uses a world imports Interop.lean, which now imports WorldsStdout.lean, so its
 # macro sees each print in Main.lean. Read program/WorldsStdout.lean for how it works.
-cp "${runner_dir}/program/WorldsStdout.lean" WorldsStdout.lean
 if [[ -f Interop.lean ]] && ! grep -qx 'import WorldsStdout' Interop.lean; then
     { echo 'import WorldsStdout'; cat Interop.lean; } > build/Interop.lean && mv build/Interop.lean Interop.lean
 fi
@@ -50,7 +50,8 @@ cflags=(
     -nostdinc -isystem "${toolchain}/include/clang" -O3 -DNDEBUG -DLEAN_EXPORTING
 )
 
-objects=()
+# The image holds an object file for each file in program/, so they are linked as they are.
+objects=("${runner_dir}"/program/build/*.o)
 pids=()
 built=" "
 

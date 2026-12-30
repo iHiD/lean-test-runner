@@ -131,7 +131,7 @@ The program's output, error output and exit code are its own.
 The runner also sends each print in `Main.lean` on the calls pipe as `@stdout_written`, with the line of the print and the text, and `@launched` lists `programs.stdout_per_line`.
 The print then doesn't reach the program's output.
 
-`bin/build-program.sh` puts `program/WorldsStdout.lean` next to the program and imports it at the top of the folder's `Interop.lean`.
+The image compiles `program/WorldsStdout.lean` once, with `bin/precompile-program.sh`, and `bin/build-program.sh` imports it at the top of the folder's `Interop.lean`.
 Its macro turns each `IO.println x` and `IO.print x` in `Main.lean` into a print that knows its place in the file, so `IO.println (← greet "Bob")` names its own line after `greet` has printed on another.
 Other prints, such as `(← IO.getStdout).putStrLn`, a print after `open IO`, and prints in the student's other files, go to the output as before.
 
